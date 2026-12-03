@@ -43,8 +43,12 @@ module tensor_controller #(
                 if (start)
                     next_state = CLEAR;
 
-            CLEAR:
-                next_state = (K == 0) ? DONE : COMPUTE;
+            CLEAR: begin
+                if (K == 0)
+                    next_state = DONE;
+                else 
+                    next_state = COMPUTE;
+                end
 
             COMPUTE:
                 if (k_count == K - 1)

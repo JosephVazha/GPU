@@ -1,5 +1,4 @@
-//2 module scheduler
-
+`include "tensor_core.sv"
 module scheduler #(
     parameter int ROWS     = 5,
     parameter int ROW_W    = (ROWS <= 1) ? 1 : $clog2(ROWS + 1),
@@ -16,7 +15,20 @@ module scheduler #(
     output logic                  busy,
     output logic                  done
 );
-
+    localparam int SIZE = ROWS;
+    localparam int DATA_WIDTH = 16;
+    localparam int ACC_WIDTH = 32;
+    localparam int K_WIDTH = 16;
+    
+    logic signed [DATA_WIDTH-1:0] A [0:SIZE-1][0:SIZE-1];
+    logic signed [DATA_WIDTH-1:0] B [0:SIZE-1][0:SIZE-1];
+    
+    logic signed [ACC_WIDTH-1:0] C0 [0:SIZE-1][0:SIZE-1];
+    logic signed [ACC_WIDTH-1:0] C1 [0:SIZE-1][0:SIZE-1];
+    
+    logic [K_WIDTH-1:0] k_count0, k_count1;
+    logic [1:0] controller_busy;
+    logic [1:0] clear_acc, array_enable;
     typedef enum logic [1:0] {IDLE, RUN, FINISH} state_t;
     state_t state;
 
