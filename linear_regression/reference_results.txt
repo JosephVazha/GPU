@@ -1,0 +1,12 @@
+N=    2 batches=   1 slope=2 intercept=3 PASS
+N=   15 batches=   1 slope=2 intercept=3 PASS
+N=   16 batches=   1 slope=2 intercept=3 PASS
+N=   17 batches=   2 slope=2 intercept=3 PASS
+N=   32 batches=   2 slope=2 intercept=3 PASS
+N=   64 batches=   4 slope=2 intercept=3 PASS
+N=  100 batches=   7 slope=2 intercept=3 PASS
+N=  256 batches=  16 slope=2 intercept=3 PASS
+N= 1024 batches=  64 slope=2 intercept=3 PASS
+N= 4096 batches= 256 slope=2 intercept=3 PASS
+N=16382 batches=1024 slope=2 intercept=3 PASS
+300 randomized and 4 edge-case software checks PASS
