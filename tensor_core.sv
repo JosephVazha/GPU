@@ -21,7 +21,6 @@ module tensor_core #(
     input  logic signed [DATA_WIDTH-1:0] A [0:SIZE-1][0:SIZE-1],
     input  logic signed [DATA_WIDTH-1:0] B [0:SIZE-1][0:SIZE-1],
 
-    //local
     output logic signed [ACC_WIDTH-1:0] C [0:SIZE-1][0:SIZE-1]
 );
 

@@ -3,7 +3,7 @@ module tensor_op #(
     parameter int ACC_WIDTH  = 32
 )(
     input  logic clk,
-    input  logic rst_n,   // Active-low reset
+    input  logic rst_n,
     input  logic en,
     input  logic clear,
 

@@ -25,7 +25,6 @@ module tensor_controller #(
 
     state_t state, next_state;
 
-    // State register
     always_ff @(posedge clk or negedge rst) begin
         if (!rst)
             state <= IDLE;
@@ -33,7 +32,6 @@ module tensor_controller #(
             state <= next_state;
     end
 
-    // State transition logic
     always_comb begin
         next_state = state;
 
