@@ -12,7 +12,11 @@ module regression_tb;
     integer requested;
     always #5 clk = ~clk;
     regression_system #(.MAX_POINTS(MAX_POINTS)) dut (.*);
-
+    localparam int NUM_CORES = 4;
+    integer total_cycles = 0;
+    integer core_cycles [0:3];
+    integer csv_file;
+        
     task automatic write_word(input int addr, input logic signed [63:0] value);
         @(negedge clk);
         if (!host_ready) $fatal(1,"memory not ready");
@@ -76,9 +80,14 @@ module regression_tb;
         check_word(4,sx); check_word(5,sy); check_word(6,sxx); check_word(7,sxy);
         for (int j=0;j<4;j++) for (int k=0;k<4;k++) check_word(8+4*j+k,totals[j][k]);
         $display("PASS N=%0d batches=%0d slope=%0.6f intercept=%0.6f status=%0d compute_cycles=%0d",n,status==2?0:(n+15)/16,real'(m)/65536.0,real'(b)/65536.0,status,cycles);
+        
     endtask
-
     initial begin
+        for (int i=0; i<4; i++) 
+            core_cycles[i] = 0; 
+        csv_file = $fopen("core_utilization.csv", "w");
+        $fdisplay(csv_file, "Cycle, Core0, Core1, Core2, Core3");
+
         repeat (3) @(negedge clk); rst_n=1;
         if ($value$plusargs("POINTS=%d",requested)) begin
             if (requested<2 || requested>MAX_POINTS || requested>16382)
@@ -97,5 +106,24 @@ module regression_tb;
             $display("ALL REGRESSION TESTS PASSED");
         end
         $finish;
+    end
+    always @(posedge clk) begin
+        if (!rst_n) 
+            begin 
+            total_cycles <= 0; 
+            for (int i =0; i < NUM_CORES; i++) 
+                core_cycles[i] <= 0; 
+            end
+        else begin 
+            total_cycles <= total_cycles + 1;
+            $fdisplay(csv_file, "%0d,%0d,%0d,%0d,%0d",
+                total_cycles,
+                dut.cores[0].u_core.array_enable,
+                dut.cores[1].u_core.array_enable,
+                dut.cores[2].u_core.array_enable,
+                dut.cores[3].u_core.array_enable
+            );
+             
+        end
     end
 endmodule
