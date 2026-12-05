@@ -16,7 +16,7 @@ module tensor_array #(
     input logic signed [DATA_WIDTH-1:0]  a_in [0:SIZE-1],
     input logic signed [DATA_WIDTH-1:0]  b_in [0:SIZE-1], 
 
-    output logic [ACC_WIDTH-1:0] result [0:SIZE-1][0:SIZE-1]
+    output logic signed [ACC_WIDTH-1:0] result [0:SIZE-1][0:SIZE-1]
     );
 
     genvar i, j;
