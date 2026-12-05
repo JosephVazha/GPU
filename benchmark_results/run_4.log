@@ -1,0 +1,6 @@
+METRICS n=4 mode=0 cycles=263 reads=5 writes=23 read_wait=5 padding=24 compute=4 scheduling=3 reduction=2 division=196 other=1 steps=4 macs=128 useful_macs=16 points_done=4 batches=1 dispatch_sum=2 active0=4 active1=4 active2=4 active3=4 useful0=4 useful1=0 useful2=0 useful3=0 status=0
+PASS N=4 batches=1 slope=2.000000 intercept=3.000000 status=0 compute_cycles=263
+- regression_tb.sv:147: Verilog $finish
+- S i m u l a t i o n   R e p o r t: Verilator 5.032 2025-01-01
+- Verilator: $finish at 3us; walltime 0.001 s; speed 2.102 ms/s
+- Verilator: cpu 0.002 s on 1 threads; alloced 169 MB

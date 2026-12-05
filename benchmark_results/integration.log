@@ -1,0 +1,33 @@
+METRICS n=2 mode=0 cycles=263 reads=3 writes=23 read_wait=3 padding=28 compute=4 scheduling=3 reduction=2 division=196 other=1 steps=4 macs=128 useful_macs=8 points_done=2 batches=1 dispatch_sum=2 active0=4 active1=4 active2=4 active3=4 useful0=2 useful1=0 useful2=0 useful3=0 status=0
+PASS N=2 batches=1 slope=2.000000 intercept=3.000000 status=0 compute_cycles=263
+METRICS n=15 mode=0 cycles=263 reads=16 writes=23 read_wait=16 padding=2 compute=4 scheduling=3 reduction=2 division=196 other=1 steps=4 macs=128 useful_macs=60 points_done=15 batches=1 dispatch_sum=2 active0=4 active1=4 active2=4 active3=4 useful0=4 useful1=4 useful2=4 useful3=3 status=0
+PASS N=15 batches=1 slope=2.000000 intercept=3.000000 status=0 compute_cycles=263
+METRICS n=16 mode=0 cycles=263 reads=17 writes=23 read_wait=17 padding=0 compute=4 scheduling=3 reduction=2 division=196 other=1 steps=4 macs=128 useful_macs=64 points_done=16 batches=1 dispatch_sum=2 active0=4 active1=4 active2=4 active3=4 useful0=4 useful1=4 useful2=4 useful3=4 status=0
+PASS N=16 batches=1 slope=2.000000 intercept=3.000000 status=0 compute_cycles=263
+METRICS n=17 mode=0 cycles=303 reads=18 writes=23 read_wait=18 padding=30 compute=8 scheduling=6 reduction=3 division=196 other=1 steps=8 macs=256 useful_macs=68 points_done=17 batches=2 dispatch_sum=4 active0=8 active1=8 active2=8 active3=8 useful0=5 useful1=4 useful2=4 useful3=4 status=0
+PASS N=17 batches=2 slope=2.000000 intercept=3.000000 status=0 compute_cycles=303
+METRICS n=100 mode=0 cycles=503 reads=101 writes=23 read_wait=101 padding=24 compute=28 scheduling=21 reduction=8 division=196 other=1 steps=28 macs=896 useful_macs=400 points_done=100 batches=7 dispatch_sum=14 active0=28 active1=28 active2=28 active3=28 useful0=28 useful1=24 useful2=24 useful3=24 status=0
+PASS N=100 batches=7 slope=2.000000 intercept=3.000000 status=0 compute_cycles=503
+METRICS n=256 mode=0 cycles=863 reads=257 writes=23 read_wait=257 padding=0 compute=64 scheduling=48 reduction=17 division=196 other=1 steps=64 macs=2048 useful_macs=1024 points_done=256 batches=16 dispatch_sum=32 active0=64 active1=64 active2=64 active3=64 useful0=64 useful1=64 useful2=64 useful3=64 status=0
+PASS N=256 batches=16 slope=2.000000 intercept=3.000000 status=0 compute_cycles=863
+METRICS n=1024 mode=0 cycles=2783 reads=1025 writes=23 read_wait=1025 padding=0 compute=256 scheduling=192 reduction=65 division=196 other=1 steps=256 macs=8192 useful_macs=4096 points_done=1024 batches=64 dispatch_sum=128 active0=256 active1=256 active2=256 active3=256 useful0=256 useful1=256 useful2=256 useful3=256 status=0
+PASS N=1024 batches=64 slope=2.000000 intercept=3.000000 status=0 compute_cycles=2783
+METRICS n=17 mode=1 cycles=303 reads=18 writes=23 read_wait=18 padding=30 compute=8 scheduling=6 reduction=3 division=196 other=1 steps=8 macs=256 useful_macs=68 points_done=17 batches=2 dispatch_sum=4 active0=8 active1=8 active2=8 active3=8 useful0=5 useful1=4 useful2=4 useful3=4 status=0
+PASS N=17 batches=2 slope=-3.000000 intercept=5.000000 status=0 compute_cycles=303
+METRICS n=17 mode=2 cycles=303 reads=18 writes=23 read_wait=18 padding=30 compute=8 scheduling=6 reduction=3 division=196 other=1 steps=8 macs=256 useful_macs=68 points_done=17 batches=2 dispatch_sum=4 active0=8 active1=8 active2=8 active3=8 useful0=5 useful1=4 useful2=4 useful3=4 status=0
+PASS N=17 batches=2 slope=0.000000 intercept=24.000000 status=0 compute_cycles=303
+METRICS n=17 mode=3 cycles=108 reads=18 writes=23 read_wait=18 padding=30 compute=8 scheduling=6 reduction=3 division=1 other=1 steps=8 macs=256 useful_macs=68 points_done=17 batches=2 dispatch_sum=4 active0=8 active1=8 active2=8 active3=8 useful0=5 useful1=4 useful2=4 useful3=4 status=1
+PASS N=17 batches=2 slope=0.000000 intercept=0.000000 status=1 compute_cycles=108
+METRICS n=17 mode=4 cycles=303 reads=18 writes=23 read_wait=18 padding=30 compute=8 scheduling=6 reduction=3 division=196 other=1 steps=8 macs=256 useful_macs=68 points_done=17 batches=2 dispatch_sum=4 active0=8 active1=8 active2=8 active3=8 useful0=5 useful1=4 useful2=4 useful3=4 status=0
+PASS N=17 batches=2 slope=1.000000 intercept=0.000000 status=0 compute_cycles=303
+METRICS n=0 mode=0 cycles=26 reads=1 writes=23 read_wait=1 padding=0 compute=0 scheduling=0 reduction=0 division=0 other=1 steps=0 macs=0 useful_macs=0 points_done=0 batches=0 dispatch_sum=0 active0=0 active1=0 active2=0 active3=0 useful0=0 useful1=0 useful2=0 useful3=0 status=2
+PASS N=0 batches=0 slope=0.000000 intercept=0.000000 status=2 compute_cycles=26
+METRICS n=1 mode=0 cycles=26 reads=1 writes=23 read_wait=1 padding=0 compute=0 scheduling=0 reduction=0 division=0 other=1 steps=0 macs=0 useful_macs=0 points_done=0 batches=0 dispatch_sum=0 active0=0 active1=0 active2=0 active3=0 useful0=0 useful1=0 useful2=0 useful3=0 status=2
+PASS N=1 batches=0 slope=0.000000 intercept=0.000000 status=2 compute_cycles=26
+METRICS n=1025 mode=0 cycles=26 reads=1 writes=23 read_wait=1 padding=0 compute=0 scheduling=0 reduction=0 division=0 other=1 steps=0 macs=0 useful_macs=0 points_done=0 batches=0 dispatch_sum=0 active0=0 active1=0 active2=0 active3=0 useful0=0 useful1=0 useful2=0 useful3=0 status=2
+PASS N=1025 batches=0 slope=0.000000 intercept=0.000000 status=2 compute_cycles=26
+ALL REGRESSION TESTS PASSED
+- regression_tb.sv:147: Verilog $finish
+- S i m u l a t i o n   R e p o r t: Verilator 5.032 2025-01-01
+- Verilator: $finish at 101us; walltime 0.007 s; speed 17.439 ms/s
+- Verilator: cpu 0.006 s on 1 threads; alloced 169 MB

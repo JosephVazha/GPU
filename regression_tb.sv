@@ -13,6 +13,49 @@ module regression_tb;
     always #5 clk = ~clk;
     regression_system #(.MAX_POINTS(MAX_POINTS)) dut (.*);
 
+    // Simulation-only performance monitor; excludes host setup and readback.
+    longint cyc, reads, writes, read_wait, padding, compute, scheduling, reduction, division, other_cycles;
+    longint steps, macs, useful_macs, points_done, batches, dispatch_sum, dispatch_start;
+    longint active [0:3], useful [0:3];
+    always @(posedge clk) begin
+        if (!rst_n || (start && !busy)) begin
+            cyc=0; reads=0; writes=0; read_wait=0; padding=0; compute=0;
+            scheduling=0; reduction=0; division=0; other_cycles=0;
+            steps=0; macs=0; useful_macs=0; points_done=0; batches=0;
+            dispatch_sum=0; dispatch_start=0;
+            for (int g=0;g<4;g++) begin active[g]=0; useful[g]=0; end
+        end else if (busy) begin
+            cyc++;
+            if (dut.mem_en) begin
+                if (dut.mem_we) writes++; else reads++;
+            end
+            // Each read is synchronous: request edge to consumer edge is one cycle.
+            case (dut.state)
+                4'd1: ;
+                4'd2: read_wait++;
+                4'd3: if (!dut.mem_en) padding++;
+                4'd4: if (dut.base+32'(dut.slot)<dut.n) read_wait++; else padding++;
+                4'd13: ;
+                4'd5, 4'd6: begin
+                    if (dut.state == 4'd5) dispatch_start=cyc;
+                    if (dut.array_enable) begin
+                        compute++; steps++; macs+=32;
+                        if (dut.k_count==0) begin batches++; dispatch_sum+=cyc-dispatch_start; end
+                        for (int g=0;g<4;g++) begin
+                            active[g]++;
+                            if (dut.base+32'(4*g)+32'(dut.k_count)<dut.n) begin
+                                useful[g]++; points_done++; useful_macs+=4;
+                            end
+                        end
+                    end else scheduling++;
+                end
+                4'd7, 4'd8: reduction++;
+                4'd9, 4'd10, 4'd11, 4'd12: division++;
+                default: other_cycles++;
+            endcase
+        end
+    end
+
     task automatic write_word(input int addr, input logic signed [63:0] value);
         @(negedge clk);
         if (!host_ready) $fatal(1,"memory not ready");
@@ -75,6 +118,11 @@ module regression_tb;
         check_word(0,64'(n)); check_word(1,m); check_word(2,b); check_word(3,64'(status));
         check_word(4,sx); check_word(5,sy); check_word(6,sxx); check_word(7,sxy);
         for (int j=0;j<4;j++) for (int k=0;k<4;k++) check_word(8+4*j+k,totals[j][k]);
+        if (cyc != cycles) $fatal(1,"cycle monitor mismatch");
+        if (cyc != reads+writes+read_wait+padding+compute+scheduling+reduction+division+other_cycles)
+            $fatal(1,"cycle breakdown mismatch");
+        if (points_done != (status==2?0:n)) $fatal(1,"point counter mismatch");
+        $display("METRICS n=%0d mode=%0d cycles=%0d reads=%0d writes=%0d read_wait=%0d padding=%0d compute=%0d scheduling=%0d reduction=%0d division=%0d other=%0d steps=%0d macs=%0d useful_macs=%0d points_done=%0d batches=%0d dispatch_sum=%0d active0=%0d active1=%0d active2=%0d active3=%0d useful0=%0d useful1=%0d useful2=%0d useful3=%0d status=%0d",n,mode,cyc,reads,writes,read_wait,padding,compute,scheduling,reduction,division,other_cycles,steps,macs,useful_macs,points_done,batches,dispatch_sum,active[0],active[1],active[2],active[3],useful[0],useful[1],useful[2],useful[3],status);
         $display("PASS N=%0d batches=%0d slope=%0.6f intercept=%0.6f status=%0d compute_cycles=%0d",n,status==2?0:(n+15)/16,real'(m)/65536.0,real'(b)/65536.0,status,cycles);
     endtask
 
