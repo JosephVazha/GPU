@@ -3,7 +3,11 @@
 
 module regression_tb;
     parameter int MAX_POINTS = 1024;
-    localparam int ADDR_WIDTH = $clog2(MAX_POINTS+32);
+    parameter int NUM_CORES = 4;
+    parameter int NUM_BANKS = NUM_CORES;
+    localparam int BATCH_SIZE = 4*NUM_CORES;
+    localparam int DATA_BASE = (8 + 4*NUM_CORES > 32) ? 8 + 4*NUM_CORES : 32;
+    localparam int ADDR_WIDTH = $clog2(MAX_POINTS+DATA_BASE);
     logic clk=0, rst_n=0, start=0;
     logic host_en=0, host_we=0;
     logic [ADDR_WIDTH-1:0] host_addr=0;
@@ -11,50 +15,7 @@ module regression_tb;
     logic host_ready, host_rvalid, busy, done;
     integer requested;
     always #5 clk = ~clk;
-    regression_system #(.MAX_POINTS(MAX_POINTS)) dut (.*);
-
-    // Simulation-only performance monitor; excludes host setup and readback.
-    longint cyc, reads, writes, read_wait, padding, compute, scheduling, reduction, division, other_cycles;
-    longint steps, macs, useful_macs, points_done, batches, dispatch_sum, dispatch_start;
-    longint active [0:3], useful [0:3];
-    always @(posedge clk) begin
-        if (!rst_n || (start && !busy)) begin
-            cyc=0; reads=0; writes=0; read_wait=0; padding=0; compute=0;
-            scheduling=0; reduction=0; division=0; other_cycles=0;
-            steps=0; macs=0; useful_macs=0; points_done=0; batches=0;
-            dispatch_sum=0; dispatch_start=0;
-            for (int g=0;g<4;g++) begin active[g]=0; useful[g]=0; end
-        end else if (busy) begin
-            cyc++;
-            if (dut.mem_en) begin
-                if (dut.mem_we) writes++; else reads++;
-            end
-            // Each read is synchronous: request edge to consumer edge is one cycle.
-            case (dut.state)
-                4'd1: ;
-                4'd2: read_wait++;
-                4'd3: if (!dut.mem_en) padding++;
-                4'd4: if (dut.base+32'(dut.slot)<dut.n) read_wait++; else padding++;
-                4'd13: ;
-                4'd5, 4'd6: begin
-                    if (dut.state == 4'd5) dispatch_start=cyc;
-                    if (dut.array_enable) begin
-                        compute++; steps++; macs+=32;
-                        if (dut.k_count==0) begin batches++; dispatch_sum+=cyc-dispatch_start; end
-                        for (int g=0;g<4;g++) begin
-                            active[g]++;
-                            if (dut.base+32'(4*g)+32'(dut.k_count)<dut.n) begin
-                                useful[g]++; points_done++; useful_macs+=4;
-                            end
-                        end
-                    end else scheduling++;
-                end
-                4'd7, 4'd8: reduction++;
-                4'd9, 4'd10, 4'd11, 4'd12: division++;
-                default: other_cycles++;
-            endcase
-        end
-    end
+    regression_system #(.MAX_POINTS(MAX_POINTS), .NUM_CORES(NUM_CORES), .NUM_BANKS(NUM_BANKS)) dut (.*);
 
     task automatic write_word(input int addr, input logic signed [63:0] value);
         @(negedge clk);
@@ -78,10 +39,16 @@ module regression_tb;
     task automatic run_case(input int n, input int mode);
         logic signed [15:0] x,y;
         logic signed [63:0] sx,sy,sxx,sxy,d,m,b,rx,ry;
-        logic signed [63:0] totals [0:3][0:3];
+        logic signed [63:0] totals [0:NUM_CORES-1][0:3];
         int cycles,g,status;
+
+        int count_cycles, load_cycles, pad_cycles, compute, schedule_cycles;
+        int reduce_cycles, numerator_cycles, division_cycles, store_cycles, finish_cycles;
+        int reads, writes, useful_slots, batch_count, latency_checks;
+        logic [NUM_BANKS-1:0] pending_reads;
+        int active_count;
         sx=0; sy=0; sxx=0; sxy=0; m=0; b=0; status=0;
-        for (int j=0;j<4;j++) for (int k=0;k<4;k++) totals[j][k]=0;
+        for (int j=0;j<NUM_CORES;j++) for (int k=0;k<4;k++) totals[j][k]=0;
         write_word(0,64'(n));
         if (n<2 || n>MAX_POINTS) status=2;
         else begin
@@ -91,10 +58,12 @@ module regression_tb;
                 if (mode==2) begin x=16'(i-8); y=16'((i-8)*(i-8)%101); end
                 if (mode==3) begin x=7; y=16'(i); end
                 if (mode==4) begin x=(i%2==0)?16'sh8000:16'sh7fff; y=x; end
-                write_word(32+i,$signed({32'b0,y,x}));
+
+                write_word(DATA_BASE+i,$signed({32'hA5A55A5A,y,x}));
+                check_word(DATA_BASE+i,$signed({32'hA5A55A5A,y,x}));
                 rx=64'(x); ry=64'(y);
                 sx+=rx; sy+=ry; sxx+=rx*rx; sxy+=rx*ry;
-                g=(i%16)/4;
+                g=(i%BATCH_SIZE)/4;
                 totals[g][0]+=rx; totals[g][1]+=ry;
                 totals[g][2]+=rx*rx; totals[g][3]+=rx*ry;
             end
@@ -108,42 +77,85 @@ module regression_tb;
         @(negedge clk); start=1;
         @(negedge clk); start=0;
         cycles=0;
+        count_cycles=0; load_cycles=0; pad_cycles=0; compute=0; schedule_cycles=0;
+        reduce_cycles=0; numerator_cycles=0; division_cycles=0; store_cycles=0; finish_cycles=0;
+        reads=0; writes=0; useful_slots=0; batch_count=0; latency_checks=0; pending_reads=0;
         while (!done) begin
+
+            case (dut.state)
+                4'd1,4'd2: count_cycles++;
+                4'd3,4'd4: begin
+                    if (dut.mem_en) $fatal(1,"input loading accessed count/result memory");
+                    if (dut.state == 4'd3) begin
+                        if (pending_reads != 0) $fatal(1,"overlapping input requests");
+                        pending_reads=dut.bank_read;
+                        active_count=$countones(pending_reads);
+                        reads+=active_count;
+                    end else begin
+                        if (pending_reads !== dut.bank_capture)
+                            $fatal(1,"bank read/capture mask mismatch");
+                        active_count=$countones(dut.bank_capture);
+                        latency_checks+=active_count;
+                        pending_reads=0;
+                    end
+                    if (active_count>0) load_cycles++;
+                    else pad_cycles++;
+                end
+                4'd5,4'd6: begin
+                    if (dut.array_enable) begin
+                        compute++;
+                        for (int c=0; c<NUM_CORES; c++)
+                            if (dut.base + 32'(4*c) + 32'(dut.k_count) < dut.n) useful_slots++;
+                    end else schedule_cycles++;
+                end
+                4'd7: begin reduce_cycles++; batch_count++; end
+                4'd8: numerator_cycles++;
+                4'd9,4'd10,4'd11,4'd12: division_cycles++;
+                4'd13: begin
+                    store_cycles++;
+                    if (!dut.mem_en || !dut.mem_we) $fatal(1,"missing store");
+                    writes++;
+                end
+                4'd14: finish_cycles++;
+                default: $fatal(1,"unexpected state while measuring: %0d",dut.state);
+            endcase
             if (!busy || host_ready) $fatal(1,"bad busy signal");
             host_en=1; host_we=1; host_addr=0; host_wdata=12345;
             @(negedge clk); cycles++;
-            if (cycles>MAX_POINTS*8+500) $fatal(1,"timeout");
+            if (cycles>MAX_POINTS*8+8*BATCH_SIZE+500) $fatal(1,"timeout");
         end
+        if (cycles != count_cycles+load_cycles+pad_cycles+compute+schedule_cycles+reduce_cycles+numerator_cycles+division_cycles+store_cycles+finish_cycles)
+            $fatal(1,"profile cycle accounting mismatch");
+        if (pending_reads != 0 || reads != latency_checks || writes != store_cycles)
+            $fatal(1,"profile memory accounting mismatch");
+        if (status != 2 && (reads != n || useful_slots != n || batch_count != (n+BATCH_SIZE-1)/BATCH_SIZE))
+            $fatal(1,"profile work accounting mismatch");
         host_en=0; host_we=0;
         check_word(0,64'(n)); check_word(1,m); check_word(2,b); check_word(3,64'(status));
         check_word(4,sx); check_word(5,sy); check_word(6,sxx); check_word(7,sxy);
-        for (int j=0;j<4;j++) for (int k=0;k<4;k++) check_word(8+4*j+k,totals[j][k]);
-        if (cyc != cycles) $fatal(1,"cycle monitor mismatch");
-        if (cyc != reads+writes+read_wait+padding+compute+scheduling+reduction+division+other_cycles)
-            $fatal(1,"cycle breakdown mismatch");
-        if (points_done != (status==2?0:n)) $fatal(1,"point counter mismatch");
-        $display("METRICS n=%0d mode=%0d cycles=%0d reads=%0d writes=%0d read_wait=%0d padding=%0d compute=%0d scheduling=%0d reduction=%0d division=%0d other=%0d steps=%0d macs=%0d useful_macs=%0d points_done=%0d batches=%0d dispatch_sum=%0d active0=%0d active1=%0d active2=%0d active3=%0d useful0=%0d useful1=%0d useful2=%0d useful3=%0d status=%0d",n,mode,cyc,reads,writes,read_wait,padding,compute,scheduling,reduction,division,other_cycles,steps,macs,useful_macs,points_done,batches,dispatch_sum,active[0],active[1],active[2],active[3],useful[0],useful[1],useful[2],useful[3],status);
-        $display("PASS N=%0d batches=%0d slope=%0.6f intercept=%0.6f status=%0d compute_cycles=%0d",n,status==2?0:(n+15)/16,real'(m)/65536.0,real'(b)/65536.0,status,cycles);
+        for (int j=0;j<NUM_CORES;j++) for (int k=0;k<4;k++) check_word(8+4*j+k,totals[j][k]);
+        $display("PASS N=%0d batches=%0d slope=%0.6f intercept=%0.6f status=%0d compute_cycles=%0d",n,status==2?0:(n+BATCH_SIZE-1)/BATCH_SIZE,real'(m)/65536.0,real'(b)/65536.0,status,cycles);
+        $display("PROFILE cores=%0d banks=%0d points=%0d mode=%0d status=%0d cycles=%0d batches=%0d count=%0d load=%0d padding=%0d compute=%0d scheduling=%0d reduction=%0d numerators=%0d division=%0d store=%0d finish=%0d input_reads=%0d output_writes=%0d useful_slots=%0d read_latency_checks=%0d",NUM_CORES,NUM_BANKS,n,mode,status,cycles,batch_count,count_cycles,load_cycles,pad_cycles,compute,schedule_cycles,reduce_cycles,numerator_cycles,division_cycles,store_cycles,finish_cycles,reads,writes,useful_slots,latency_checks);
     endtask
 
     initial begin
+        int sizes[0:16];
+        int modes[0:16];
+        int cases;
         repeat (3) @(negedge clk); rst_n=1;
+        if (NUM_BANKS < 1 || NUM_BANKS > NUM_CORES || (NUM_CORES % NUM_BANKS) != 0)
+            $fatal(1,"NUM_BANKS must divide NUM_CORES");
+        if (MAX_POINTS != 1024) $fatal(1,"profiler requires MAX_POINTS=1024");
         if ($value$plusargs("POINTS=%d",requested)) begin
-            if (requested<2 || requested>MAX_POINTS || requested>16382)
-                $fatal(1,"POINTS must be between 2 and %0d (generator limit 16382)",MAX_POINTS);
-            run_case(requested,0);
+            if (requested<2 || requested>MAX_POINTS) $fatal(1,"invalid POINTS");
+            cases=1; sizes[0]=requested; modes[0]=0;
         end else begin
-            run_case(2,0);
-            if (MAX_POINTS>=15) run_case(15,0);
-            if (MAX_POINTS>=16) run_case(16,0);
-            if (MAX_POINTS>=17) run_case(17,0);
-            if (MAX_POINTS>=100) run_case(100,0);
-            if (MAX_POINTS>=256) run_case(256,0);
-            if (MAX_POINTS>=1024) run_case(1024,0);
-            if (MAX_POINTS>=17) begin run_case(17,1); run_case(17,2); run_case(17,3); run_case(17,4); end
-            run_case(0,0); run_case(1,0); run_case(MAX_POINTS+1,0);
-            $display("ALL REGRESSION TESTS PASSED");
+            cases=17;
+            sizes='{2,15,16,17,100,256,1024,17,17,17,17,BATCH_SIZE-1,BATCH_SIZE,BATCH_SIZE+1,0,1,MAX_POINTS+1};
+            modes='{0,0,0,0,0,0,0,1,2,3,4,2,1,2,0,0,0};
         end
+        for (int i=0;i<cases;i++) run_case(sizes[i],modes[i]);
+        if (cases==17) $display("ALL REGRESSION TESTS PASSED");
         $finish;
     end
 endmodule

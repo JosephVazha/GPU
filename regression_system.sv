@@ -5,7 +5,10 @@
 
 module regression_system #(
     parameter int MAX_POINTS = 1024,
-    parameter int ADDR_WIDTH = $clog2(MAX_POINTS + 32)
+    parameter int NUM_CORES = 4,
+    parameter int NUM_BANKS = NUM_CORES,
+    parameter int DATA_BASE = (8 + 4*NUM_CORES > 32) ? 8 + 4*NUM_CORES : 32,
+    parameter int ADDR_WIDTH = $clog2(MAX_POINTS + DATA_BASE)
 )(
     input logic clk, rst_n, start,
     input logic host_en, host_we,
@@ -15,6 +18,14 @@ module regression_system #(
     output logic host_ready, host_rvalid,
     output logic busy, done
 );
+    localparam int BATCH_SIZE = 4*NUM_CORES;
+
+    localparam int LOAD_STEPS = BATCH_SIZE / NUM_BANKS;
+    localparam int BANK_WORDS = 4*((MAX_POINTS + 4*NUM_BANKS-1)/(4*NUM_BANKS));
+    localparam int BANK_ADDR_WIDTH = $clog2(BANK_WORDS);
+    localparam int BANK_SEL_WIDTH = (NUM_BANKS > 1) ? $clog2(NUM_BANKS) : 1;
+    localparam int SLOT_WIDTH = $clog2(LOAD_STEPS);
+    localparam int STORE_WIDTH = $clog2(8 + 4*NUM_CORES);
     typedef enum logic [3:0] {
         IDLE, COUNT_REQ, COUNT_DATA, LOAD_REQ, LOAD_DATA,
         CORE_START, CORE_WAIT, REDUCE, NUMERATORS, SLOPE_START,
@@ -24,12 +35,20 @@ module regression_system #(
     logic mem_en, mem_we;
     logic [ADDR_WIDTH-1:0] mem_addr;
     logic signed [63:0] mem_wdata, mem_rdata;
+    logic is_input, read_input;
+    logic [31:0] point;
+    logic [BANK_SEL_WIDTH-1:0] host_bank, host_read_bank;
+    logic [BANK_ADDR_WIDTH-1:0] host_row, load_row;
+    wire [NUM_BANKS-1:0] valid_bank;
+    wire [NUM_BANKS-1:0] bank_read;
+    wire [NUM_BANKS-1:0] bank_capture;
+    logic signed [63:0] bank_rdata [0:NUM_BANKS-1];
     logic [31:0] n, base;
-    logic [3:0] slot;
-    logic [4:0] store_index;
-    logic signed [15:0] x [0:3][0:3], y [0:3][0:3];
-    wire signed [63:0] partial [0:3][0:3];
-    logic signed [63:0] totals [0:3][0:3];
+    logic [SLOT_WIDTH-1:0] slot;
+    logic [STORE_WIDTH-1:0] out_idx;
+    logic signed [15:0] x [0:NUM_CORES-1][0:3], y [0:NUM_CORES-1][0:3];
+    wire signed [63:0] partial [0:NUM_CORES-1][0:3];
+    logic signed [63:0] totals [0:NUM_CORES-1][0:3];
     logic signed [63:0] sx, sy, sxx, sxy;
     logic signed [63:0] denominator, slope, intercept;
     logic signed [79:0] slope_num, intercept_num;
@@ -42,11 +61,37 @@ module regression_system #(
 
     assign busy = state != IDLE;
     assign host_ready = rst_n && state == IDLE && !start;
-    assign host_rdata = mem_rdata;
-    shared_memory #(.WORDS(MAX_POINTS+32), .ADDR_WIDTH(ADDR_WIDTH)) u_mem (
+
+    assign is_input = (32'(host_addr) >= 32'(DATA_BASE)) &&
+                              (32'(host_addr) < 32'(DATA_BASE + MAX_POINTS));
+    assign point = 32'(host_addr) - 32'(DATA_BASE);
+    assign host_bank = BANK_SEL_WIDTH'((point / 4) % NUM_BANKS);
+    assign host_row = BANK_ADDR_WIDTH'((point / (4*NUM_BANKS))*4 + point % 4);
+
+    assign load_row = BANK_ADDR_WIDTH'(base / NUM_BANKS + 32'(slot));
+    assign host_rdata = read_input ? bank_rdata[host_read_bank] : mem_rdata;
+    shared_memory #(.WORDS(DATA_BASE), .ADDR_WIDTH(ADDR_WIDTH)) u_mem (
         .clk(clk), .en(mem_en), .we(mem_we), .addr(mem_addr),
         .wdata(mem_wdata), .rdata(mem_rdata)
     );
+
+    for (genvar b = 0; b < NUM_BANKS; b++) begin : input_banks
+        wire host_select = host_ready && host_en && is_input &&
+                           (host_bank == BANK_SEL_WIDTH'(b));
+        wire [31:0] sample = base +
+            32'(4*((int'(slot)/4)*NUM_BANKS + b) + (int'(slot)%4));
+        assign valid_bank[b] = sample < n;
+        assign bank_read[b] = (state == LOAD_REQ) && valid_bank[b];
+        assign bank_capture[b] = (state == LOAD_DATA) && valid_bank[b];
+        wire bank_en = host_select || bank_read[b];
+        wire bank_we = host_select && host_we;
+        wire [BANK_ADDR_WIDTH-1:0] bank_addr =
+            host_select ? host_row : load_row;
+        shared_memory #(.WORDS(BANK_WORDS), .ADDR_WIDTH(BANK_ADDR_WIDTH)) u_input (
+            .clk(clk), .en(bank_en), .we(bank_we), .addr(bank_addr),
+            .wdata(host_wdata), .rdata(bank_rdata[b])
+        );
+    end
 
     tensor_controller u_controller (
         .clk(clk), .rst(rst_n), .start(state == CORE_START), .K(16'd4),
@@ -54,7 +99,7 @@ module regression_system #(
         .busy(core_busy), .done(core_done), .k_count(k_count)
     );
 
-    for (genvar g = 0; g < 4; g++) begin : cores
+    for (genvar g = 0; g < NUM_CORES; g++) begin : cores
         wire signed [15:0] A [0:3][0:3];
         wire signed [15:0] B [0:3][0:3];
         wire signed [39:0] C [0:3][0:3];
@@ -82,6 +127,20 @@ module regression_system #(
         assign partial[g][3] = {{24{C[1][2][39]}}, C[1][2]};
     end
 
+    localparam int TREE_LEAVES = 1 << $clog2(NUM_CORES);
+    wire signed [63:0] tree [1:2*TREE_LEAVES-1][0:3];
+    for (genvar i=0; i<TREE_LEAVES; i++) begin : leaves
+        for (genvar k=0; k<4; k++) begin : fields
+            if (i < NUM_CORES) assign tree[TREE_LEAVES+i][k] = partial[i][k];
+            else assign tree[TREE_LEAVES+i][k] = 64'sd0;
+        end
+    end
+    for (genvar i=1; i<TREE_LEAVES; i++) begin : nodes
+        for (genvar k=0; k<4; k++) begin : fields
+            assign tree[i][k] = tree[2*i][k] + tree[2*i+1][k];
+        end
+    end
+
     assign div_start = (state == SLOPE_START && denominator != 0) || state == INTERCEPT_START;
     assign div_numerator = (state == INTERCEPT_START || state == INTERCEPT_WAIT)
         ? $signed({intercept_num, 16'b0}) : $signed({slope_num, 16'b0});
@@ -93,17 +152,14 @@ module regression_system #(
 
     always_comb begin
         mem_en = 0; mem_we = 0; mem_addr = 0; mem_wdata = 0;
-        if (host_ready && host_en) begin
+        if (host_ready && host_en && !is_input && 32'(host_addr) < 32'(DATA_BASE)) begin
             mem_en = 1; mem_we = host_we;
             mem_addr = host_addr; mem_wdata = host_wdata;
         end else if (state == COUNT_REQ) begin
             mem_en = 1;
-        end else if (state == LOAD_REQ && base + 32'(slot) < n) begin
-            mem_en = 1;
-            mem_addr = ADDR_WIDTH'(32 + base + 32'(slot));
         end else if (state == STORE) begin
-            mem_en = 1; mem_we = 1; mem_addr = ADDR_WIDTH'(store_index);
-            case (store_index)
+            mem_en = 1; mem_we = 1; mem_addr = ADDR_WIDTH'(out_idx);
+            case (out_idx)
                 1: mem_wdata = slope;
                 2: mem_wdata = intercept;
                 3: mem_wdata = {62'b0,status};
@@ -111,7 +167,7 @@ module regression_system #(
                 5: mem_wdata = sy;
                 6: mem_wdata = sxx;
                 7: mem_wdata = sxy;
-                default: mem_wdata = totals[(store_index-8)>>2][store_index[1:0]];
+                default: mem_wdata = totals[(int'(out_idx)-8)/4][int'(out_idx)%4];
             endcase
         end
     end
@@ -119,55 +175,65 @@ module regression_system #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             state <= IDLE; done <= 0; host_rvalid <= 0;
-            n <= 0; base <= 0; slot <= 0; store_index <= 1;
+            read_input <= 0; host_read_bank <= 0;
+            n <= 0; base <= 0; slot <= 0; out_idx <= 1;
             sx <= 0; sy <= 0; sxx <= 0; sxy <= 0;
             denominator <= 0; slope_num <= 0; intercept_num <= 0;
             slope <= 0; intercept <= 0; status <= 0;
-            for (int g=0; g<4; g++)
+            for (int g=0; g<NUM_CORES; g++)
                 for (int k=0; k<4; k++) totals[g][k] <= 0;
         end else begin
             done <= 0;
             host_rvalid <= host_ready && host_en && !host_we;
+            if (host_ready && host_en && !host_we) begin
+                read_input <= is_input;
+                host_read_bank <= host_bank;
+            end
             case (state)
                 IDLE: if (start) begin
                     base <= 0; slot <= 0; status <= 0;
                     sx <= 0; sy <= 0; sxx <= 0; sxy <= 0;
                     slope <= 0; intercept <= 0;
-                    for (int g=0; g<4; g++)
+                    for (int g=0; g<NUM_CORES; g++)
                         for (int k=0; k<4; k++) totals[g][k] <= 0;
                     state <= COUNT_REQ;
                 end
                 COUNT_REQ: state <= COUNT_DATA;
                 COUNT_DATA: begin
                     if (mem_rdata < 2 || mem_rdata > 64'(MAX_POINTS)) begin
-                        status <= 2; store_index <= 1; state <= STORE;
+                        status <= 2; out_idx <= 1; state <= STORE;
                     end else begin
                         n <= mem_rdata[31:0]; state <= LOAD_REQ;
                     end
                 end
                 LOAD_REQ: state <= LOAD_DATA;
                 LOAD_DATA: begin
-                    if (base + 32'(slot) < n) begin
-                        x[slot[3:2]][slot[1:0]] <= mem_rdata[15:0];
-                        y[slot[3:2]][slot[1:0]] <= mem_rdata[31:16];
-                    end else begin
-                        x[slot[3:2]][slot[1:0]] <= 0;
-                        y[slot[3:2]][slot[1:0]] <= 0;
+
+                    for (int g=0; g<NUM_CORES; g++) begin
+                        if ((int'(slot)/4) == (g/NUM_BANKS)) begin
+                            if (bank_capture[g%NUM_BANKS]) begin
+                                x[g][int'(slot)%4] <= bank_rdata[g%NUM_BANKS][15:0];
+                                y[g][int'(slot)%4] <= bank_rdata[g%NUM_BANKS][31:16];
+                            end else begin
+                                x[g][int'(slot)%4] <= 0;
+                                y[g][int'(slot)%4] <= 0;
+                            end
+                        end
                     end
-                    if (slot == 15) state <= CORE_START;
+                    if (slot == SLOT_WIDTH'(LOAD_STEPS-1)) state <= CORE_START;
                     else begin slot <= slot + 1'b1; state <= LOAD_REQ; end
                 end
                 CORE_START: state <= CORE_WAIT;
                 CORE_WAIT: if (core_done) state <= REDUCE;
                 REDUCE: begin
-                    sx <= sx + partial[0][0] + partial[1][0] + partial[2][0] + partial[3][0];
-                    sy <= sy + partial[0][1] + partial[1][1] + partial[2][1] + partial[3][1];
-                    sxx <= sxx + partial[0][2] + partial[1][2] + partial[2][2] + partial[3][2];
-                    sxy <= sxy + partial[0][3] + partial[1][3] + partial[2][3] + partial[3][3];
-                    for (int g=0; g<4; g++)
+                    sx <= sx + tree[1][0];
+                    sy <= sy + tree[1][1];
+                    sxx <= sxx + tree[1][2];
+                    sxy <= sxy + tree[1][3];
+                    for (int g=0; g<NUM_CORES; g++)
                         for (int k=0; k<4; k++) totals[g][k] <= totals[g][k] + partial[g][k];
-                    if (base + 32'd16 >= n) state <= NUMERATORS;
-                    else begin base <= base + 32'd16; slot <= 0; state <= LOAD_REQ; end
+                    if (base + 32'(BATCH_SIZE) >= n) state <= NUMERATORS;
+                    else begin base <= base + 32'(BATCH_SIZE); slot <= 0; state <= LOAD_REQ; end
                 end
                 NUMERATORS: begin
                     denominator <= $signed({32'b0,n}) * sxx - sx*sx;
@@ -177,17 +243,17 @@ module regression_system #(
                 end
                 SLOPE_START: begin
                     if (denominator == 0) begin
-                        status <= 1; store_index <= 1; state <= STORE;
+                        status <= 1; out_idx <= 1; state <= STORE;
                     end else state <= SLOPE_WAIT;
                 end
                 SLOPE_WAIT: if (div_done) begin slope <= div_result; state <= INTERCEPT_START; end
                 INTERCEPT_START: state <= INTERCEPT_WAIT;
                 INTERCEPT_WAIT: if (div_done) begin
-                    intercept <= div_result; store_index <= 1; state <= STORE;
+                    intercept <= div_result; out_idx <= 1; state <= STORE;
                 end
                 STORE: begin
-                    if (store_index == 23) state <= FINISH;
-                    else store_index <= store_index + 1'b1;
+                    if (out_idx == STORE_WIDTH'(7+4*NUM_CORES)) state <= FINISH;
+                    else out_idx <= out_idx + 1'b1;
                 end
                 FINISH: begin done <= 1; state <= IDLE; end
                 default: state <= IDLE;
